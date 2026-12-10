@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:" />
+  <title>ShareAnw</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <div class="me">
+      <div class="me-name" id="meName" title="Bấm để đổi tên">…</div>
+      <div class="me-sub" id="meSub"></div>
+    </div>
+    <div class="header-actions">
+      <label class="toggle" title="Tự đồng bộ clipboard với các máy đã ghép">
+        <input type="checkbox" id="clipToggle" /> <span>Clipboard</span>
+      </label>
+      <button class="ghost" id="clipNow" title="Gửi clipboard hiện tại ngay">Gửi clipboard</button>
+      <button class="ghost" id="miniBtn" title="Cửa sổ mini nổi để kéo thả nhanh">Mini</button>
+      <button class="ghost" id="settingsBtn">Cài đặt</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="devices">
+      <h2>Thiết bị đã ghép đôi</h2>
+      <div id="paired" class="grid"></div>
+      <p id="pairedEmpty" class="empty">Chưa ghép đôi thiết bị nào. Mở ShareAnw trên máy kia: nó sẽ hiện ở mục bên dưới.</p>
+
+      <h2>Trong mạng</h2>
+      <div id="nearby" class="list"></div>
+      <p id="nearbyEmpty" class="empty">Đang tìm… Nếu không thấy máy kia, hãy nhập IP của nó.</p>
+
+      <form id="addForm" class="add">
+        <input id="addHost" placeholder="IP máy kia, ví dụ 192.168.1.20" autocomplete="off" />
+        <input id="addPort" placeholder="cổng" value="47821" class="port" />
+        <button type="submit">Kết nối</button>
+      </form>
+
+      <h2>Điều khiển chuột &amp; bàn phím</h2>
+      <div id="kvm" class="kvm"></div>
+    </section>
+
+    <section class="activity">
+      <div class="activity-head">
+        <h2>Hoạt động</h2>
+        <button class="ghost small" id="openDl">Mở thư mục nhận</button>
+      </div>
+      <div id="activity" class="feed"></div>
+      <p id="activityEmpty" class="empty">Kéo file hoặc thư mục vào một thiết bị để gửi.</p>
+
+      <div class="activity-head clips-head">
+        <h2>Clipboard gần đây</h2>
+        <button class="ghost small" id="clipNow2" title="Gửi clipboard hiện tại ngay">Gửi hiện tại</button>
+      </div>
+      <div id="clips" class="feed"></div>
+      <p id="clipsEmpty" class="empty">Những gì bạn copy sẽ hiện ở đây. Bấm một mục để dùng lại hoặc gửi lại.</p>
+    </section>
+  </main>
+
+  <div id="dropOverlay" class="drop-overlay hidden"><div>Thả để gửi tới <b id="dropTarget"></b></div></div>
+
+  <dialog id="modal"><div id="modalBody"></div></dialog>
+  <div id="toast" class="toast hidden"></div>
+
+  <template id="settingsTpl">
+    <h3>Cài đặt</h3>
+    <label class="row"><input type="checkbox" name="autoAccept" /> Tự nhận file từ thiết bị đã ghép đôi</label>
+    <div class="row col">
+      <span>Thư mục nhận file</span>
+      <div class="pathrow"><code name="downloadDir"></code><button class="ghost small" name="chooseDir">Đổi…</button></div>
+    </div>
+    <div class="row col">
+      <span>Địa chỉ của máy này</span>
+      <code name="addrs"></code>
+    </div>
+    <div class="actions"><button name="close">Xong</button></div>
+  </template>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,59 @@
+{
+  "name": "shareanw",
+  "productName": "ShareAnw",
+  "version": "0.1.0",
+  "description": "Pair Windows & macOS over LAN: drag-drop file transfer, folder sharing, clipboard sync",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev2": "SHAREANW_PROFILE=second electron .",
+    "test": "node test/core.test.js && node test/security.test.js && node test/input-share.test.js",
+    "e2e": "node test/e2e.js",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "build:mac-input": "sh native/mac/build.sh",
+    "test:native": "node test/native-mac.test.js"
+  },
+  "license": "MIT",
+  "build": {
+    "appId": "app.shareanw",
+    "productName": "ShareAnw",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.utilities",
+      "extraResources": [
+        {
+          "from": "native/mac/build/shareanw-input",
+          "to": "native/mac/shareanw-input"
+        }
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "extraResources": [
+        {
+          "from": "native/win/build/shareanw-input.exe",
+          "to": "native/win/shareanw-input.exe"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  }
+}
