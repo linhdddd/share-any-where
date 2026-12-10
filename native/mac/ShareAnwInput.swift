@@ -67,6 +67,7 @@ final class Helper {
     var lastFlags = CGEventFlags(rawValue: 0)
     var clipTimer: Timer?
     var lastClipChange = -1
+    var warpSuppressUntil: CFAbsoluteTime = 0
 
     func cursor() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
@@ -128,6 +129,7 @@ final class Helper {
         capturing = true
         lastFlags = CGEvent(source: nil)?.flags ?? CGEventFlags(rawValue: 0)
         CGAssociateMouseAndMouseCursorPosition(0) // physical motion no longer moves our cursor
+        warpSuppressUntil = CFAbsoluteTimeGetCurrent() + 0.12 // ignore the entry/park jitter
         emit(["e": "capture", "on": true, "ok": true])
     }
 
@@ -147,6 +149,10 @@ final class Helper {
         }
         switch type {
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            // Warping our own cursor (to park it on entry/return) produces a synthetic
+            // mouseMoved with a large delta. Swallow moves briefly after a warp so that
+            // phantom motion isn't mistaken for the user pushing back across the edge.
+            if CFAbsoluteTimeGetCurrent() < warpSuppressUntil { return nil }
             let dx = event.getIntegerValueField(.mouseEventDeltaX)
             let dy = event.getIntegerValueField(.mouseEventDeltaY)
             if dx != 0 || dy != 0 { emit(["e": "move", "dx": dx, "dy": dy]) }
@@ -180,6 +186,7 @@ final class Helper {
 
     // ----- injection (apply events to THIS machine) -----
     func warp(_ x: Int, _ y: Int) {
+        if capturing { warpSuppressUntil = CFAbsoluteTimeGetCurrent() + 0.08 }
         CGWarpMouseCursorPosition(CGPoint(x: x, y: y))
     }
 
