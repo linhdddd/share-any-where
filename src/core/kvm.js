@@ -78,6 +78,9 @@ class KvmManager extends EventEmitter {
     this.backend.stop();
   }
 
+  /** Emergency release: hand input back to this machine no matter the current state. */
+  panic() { if (this.router) this.router.forceLocal(); }
+
   setSide(side) {
     this.side = side;
     if (this.router) this.router.side = side;

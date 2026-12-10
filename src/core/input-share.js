@@ -50,6 +50,7 @@ class InputRouter extends EventEmitter {
     this.v = { x: 0, y: 0 };   // virtual cursor on the peer while CONTROLLING
     this.lastEnterYf = 0.5;
     this.armed = true;         // hysteresis: must leave the edge zone before it can trigger again
+    this._pressed = new Set(); // keys currently held (for the panic combo)
   }
 
   get controllingPeer() { return this.state === CONTROLLING; }
@@ -108,9 +109,26 @@ class InputRouter extends EventEmitter {
 
   /** key: a stable cross-platform code; down: boolean. Returns true if swallowed. */
   onLocalKey(key, down) {
+    if (down) this._pressed.add(key); else this._pressed.delete(key);
+    // Emergency escape: Ctrl+Alt+Esc on the controlling machine always releases control
+    // back to local, no matter what the peer is doing. Never forwarded.
+    if (this.state === CONTROLLING && down && key === 'Escape'
+        && (this._pressed.has('ControlLeft') || this._pressed.has('ControlRight'))
+        && (this._pressed.has('AltLeft') || this._pressed.has('AltRight'))) {
+      this.emit('log', 'panic key: releasing control to local');
+      this._pressed.clear();
+      this._returnToLocal();
+      return true;
+    }
     if (this.state !== CONTROLLING) return false;
     this.cb.send({ t: 'ik.key', key, down: !!down });
     return true;
+  }
+
+  /** Force this machine back to LOCAL and release everything (panic / UI "stop"). */
+  forceLocal() {
+    if (this.state === CONTROLLING) { this.emit('log', 'force local (was controlling)'); this._returnToLocal(); }
+    else if (this.state === CONTROLLED) { this.emit('log', 'force local (was controlled)'); this.cb.inject({ type: 'release-all' }); this.state = LOCAL; this.armed = false; this.emit('state', this.state); }
   }
 
   // ---------- messages from the peer ----------

@@ -1,6 +1,6 @@
 'use strict';
 const path = require('path');
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, nativeTheme, screen, systemPreferences } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, nativeTheme, screen, systemPreferences, globalShortcut } = require('electron');
 const { ShareNode } = require('./core/node');
 const { ClipboardSync } = require('./clipboard-sync');
 const { KvmManager } = require('./core/kvm');
@@ -111,11 +111,18 @@ async function kvmEnable(peerId, side) {
   });
   kvm.on('log', (m) => send('log', `kvm: ${m}`));
   await kvm.enable();
+  // Global panic key. On the machine that is CONTROLLING, the capture layer swallows keys
+  // (so the router's own Ctrl+Alt+Esc handler fires); on the controlled/idle machine this
+  // global shortcut is what catches it. Either way: release input back to this machine.
+  try {
+    globalShortcut.register('Control+Alt+Escape', () => { kvm?.panic(); send('kvm', kvmInfo()); });
+  } catch { /* some platforms may refuse the combo */ }
   kvmState = kvm.state;
   send('kvm', kvmInfo());
 }
 
 function kvmDisable() {
+  try { globalShortcut.unregister('Control+Alt+Escape'); } catch { /* ignore */ }
   if (kvm) kvm.disable();
   kvmState = 'local';
   send('kvm', kvmInfo());

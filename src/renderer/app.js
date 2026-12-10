@@ -319,6 +319,7 @@ function renderKvm() {
       el('span', { class: 'muted' }, `Với ${peer ? peer.name : 'thiết bị'} · máy kia ở bên ${k.side === 'left' ? 'trái' : 'phải'}`),
       el('button', { class: 'small danger', onclick: () => run(() => api.kvmDisable()) }, 'Tắt')));
     kids.push(el('p', { class: 'empty' }, 'Di chuột kịch mép ' + (k.side === 'left' ? 'trái' : 'phải') + ' để sang máy kia; kịch mép kia để quay về.'));
+    kids.push(el('p', { class: 'empty' }, '⎋ Thoát khẩn cấp: nhấn Ctrl + Alt + Esc để lấy lại chuột/phím về máy này bất cứ lúc nào.'));
   } else if (!onlinePeers.length) {
     kids.push(el('p', { class: 'empty' }, 'Cần một thiết bị đã ghép đôi đang trực tuyến.'));
   } else {

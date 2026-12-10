@@ -129,6 +129,33 @@ function main() {
   assert.strictEqual(t.mac.state, CONTROLLING, 'crosses again after leaving and re-approaching the edge');
   console.log('✓ hysteresis: no re-cross until the cursor leaves the edge zone');
 
+  // --- emergency escape: Ctrl+Alt+Esc releases control back to local ---
+  t = wire();
+  t.mac.onLocalPosition(1439, 450);
+  assert.strictEqual(t.mac.state, CONTROLLING);
+  t.mac.onLocalKey('ControlLeft', true);
+  t.mac.onLocalKey('AltLeft', true);
+  const swallowed = t.mac.onLocalKey('Escape', true);
+  assert.strictEqual(swallowed, true, 'panic key is swallowed, not forwarded');
+  assert.strictEqual(t.mac.state, LOCAL, 'Ctrl+Alt+Esc returns control to local');
+  assert.strictEqual(t.captured.mac, false, 'capture released on panic');
+  assert.deepStrictEqual(t.injected.win.at(-1), { type: 'release-all' }, 'peer told to release held keys');
+  // a lone Esc (no modifiers) is still forwarded normally
+  t.mac.onLocalPosition(700, 450); t.mac.onLocalPosition(1439, 450);
+  assert.strictEqual(t.mac.state, CONTROLLING);
+  t.mac.onLocalKey('Escape', true);
+  assert.deepStrictEqual(t.injected.win.at(-1), { type: 'key', key: 'Escape', down: true }, 'plain Esc still forwarded');
+  console.log('✓ panic key Ctrl+Alt+Esc force-releases control (plain Esc unaffected)');
+
+  // --- forceLocal() works from the controlled side too (panic on the machine being driven) ---
+  t = wire();
+  t.mac.onLocalPosition(1439, 450);         // mac controls win → win is CONTROLLED
+  assert.strictEqual(t.win.state, CONTROLLED);
+  t.win.forceLocal();                        // person at the Windows box hits panic
+  assert.strictEqual(t.win.state, LOCAL, 'controlled machine can force itself back to local');
+  assert.deepStrictEqual(t.injected.win.at(-1), { type: 'release-all' }, 'held keys released locally');
+  console.log('✓ forceLocal releases a machine that was being controlled');
+
   console.log('\nINPUT-SHARE TESTS PASSED');
 }
 
