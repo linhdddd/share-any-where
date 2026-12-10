@@ -18,10 +18,10 @@ import AppKit
 // ---------- stdout (one JSON object per line, flushed) ----------
 let outLock = NSLock()
 func emit(_ obj: [String: Any]) {
-    guard let data = try? JSONSerialization.data(withJSONObject: obj) else { return }
+    guard var data = try? JSONSerialization.data(withJSONObject: obj) else { return }
+    data.append(0x0a)
     outLock.lock(); defer { outLock.unlock() }
-    FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data([0x0a]))
+    FileHandle.standardOutput.write(data) // one syscall, newline included
 }
 func emitError(_ msg: String) { emit(["e": "error", "msg": msg]) }
 
@@ -68,6 +68,8 @@ final class Helper {
     var clipTimer: Timer?
     var lastClipChange = -1
     var warpSuppressUntil: CFAbsoluteTime = 0
+    var moveTimer: Timer?
+    var pendDx = 0, pendDy = 0, hasPendMove = false
 
     func cursor() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
@@ -130,6 +132,10 @@ final class Helper {
         lastFlags = CGEvent(source: nil)?.flags ?? CGEventFlags(rawValue: 0)
         CGAssociateMouseAndMouseCursorPosition(0) // physical motion no longer moves our cursor
         warpSuppressUntil = CFAbsoluteTimeGetCurrent() + 0.12 // ignore the entry/park jitter
+        pendDx = 0; pendDy = 0; hasPendMove = false
+        let mt = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in self?.flushMove() }
+        RunLoop.main.add(mt, forMode: .common)
+        moveTimer = mt
         emit(["e": "capture", "on": true, "ok": true])
     }
 
@@ -138,6 +144,8 @@ final class Helper {
         if let src = runLoopSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), src, .commonModes) }
         tap = nil; runLoopSource = nil
         capturing = false
+        moveTimer?.invalidate(); moveTimer = nil
+        pendDx = 0; pendDy = 0; hasPendMove = false
         CGAssociateMouseAndMouseCursorPosition(1)
         emit(["e": "capture", "on": false, "ok": true])
     }
@@ -153,27 +161,40 @@ final class Helper {
             // mouseMoved with a large delta. Swallow moves briefly after a warp so that
             // phantom motion isn't mistaken for the user pushing back across the edge.
             if CFAbsoluteTimeGetCurrent() < warpSuppressUntil { return nil }
-            let dx = event.getIntegerValueField(.mouseEventDeltaX)
-            let dy = event.getIntegerValueField(.mouseEventDeltaY)
-            if dx != 0 || dy != 0 { emit(["e": "move", "dx": dx, "dy": dy]) }
-        case .leftMouseDown: emit(["e": "button", "button": "left", "down": true])
-        case .leftMouseUp: emit(["e": "button", "button": "left", "down": false])
-        case .rightMouseDown: emit(["e": "button", "button": "right", "down": true])
-        case .rightMouseUp: emit(["e": "button", "button": "right", "down": false])
-        case .otherMouseDown: emit(["e": "button", "button": "middle", "down": true])
-        case .otherMouseUp: emit(["e": "button", "button": "middle", "down": false])
+            // Just accumulate here — no JSON/stdout in the hot path. A 120 Hz timer flushes.
+            // (A slow tap callback gets the tap disabled by the OS, which both janks and
+            // leaks motion to the local cursor.)
+            pendDx += Int(event.getIntegerValueField(.mouseEventDeltaX))
+            pendDy += Int(event.getIntegerValueField(.mouseEventDeltaY))
+            hasPendMove = true
+        case .leftMouseDown: flushMove(); emit(["e": "button", "button": "left", "down": true])
+        case .leftMouseUp: flushMove(); emit(["e": "button", "button": "left", "down": false])
+        case .rightMouseDown: flushMove(); emit(["e": "button", "button": "right", "down": true])
+        case .rightMouseUp: flushMove(); emit(["e": "button", "button": "right", "down": false])
+        case .otherMouseDown: flushMove(); emit(["e": "button", "button": "middle", "down": true])
+        case .otherMouseUp: flushMove(); emit(["e": "button", "button": "middle", "down": false])
         case .scrollWheel:
+            flushMove()
             let dy = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
             let dx = event.getIntegerValueField(.scrollWheelEventDeltaAxis2)
             emit(["e": "scroll", "dx": dx, "dy": dy])
         case .keyDown, .keyUp:
+            flushMove()
             let vk = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
             if let name = vkToKey[vk] { emit(["e": "key", "key": name, "down": type == .keyDown]) }
         case .flagsChanged:
+            flushMove()
             handleFlags(event.flags)
         default: break
         }
         return nil // swallow: local machine must not react while controlling the peer
+    }
+
+    func flushMove() {
+        if !hasPendMove { return }
+        let dx = pendDx, dy = pendDy
+        pendDx = 0; pendDy = 0; hasPendMove = false
+        if dx != 0 || dy != 0 { emit(["e": "move", "dx": dx, "dy": dy]) }
     }
 
     func handleFlags(_ flags: CGEventFlags) {
