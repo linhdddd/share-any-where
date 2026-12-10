@@ -341,6 +341,8 @@ function renderKvm() {
   box.replaceChildren(...kids);
 }
 
+api.on('clipboard-files', (c) => toast(`📋 ${c.count} file từ ${c.from} đã vào clipboard — Ctrl/Cmd+V để dán`, 4500));
+
 api.on('log', (m) => console.log('[shareanw]', m));
 
 let feedQueued = false;

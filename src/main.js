@@ -19,6 +19,7 @@ let kvm = null;            // KvmManager, created on first enable
 let kvmBackend = null;     // { helper, path, built, unsupported }
 let kvmPeerId = null;      // the device we share input with
 let kvmState = 'local';
+let clipHelper = null;     // separate native instance for clipboard-file bridge
 
 // Clipboard history kept in the main process (full content stays here; the UI only
 // gets metadata + an id, so large images don't cross the bridge until replayed).
@@ -110,6 +111,39 @@ function kvmDisable() {
   if (kvm) kvm.disable();
   kvmState = 'local';
   send('kvm', kvmInfo());
+}
+
+// ---------- clipboard-file bridge ----------
+// Copy a file on one machine, paste it on the other: the native helper detects files
+// on the clipboard, we ship the bytes, and set the peer's clipboard to the received copies.
+function clipFilesAvailable() { return !!(kvmBackend && kvmBackend.built && !kvmBackend.unsupported); }
+
+async function startClipFiles() {
+  if (clipHelper || !clipFilesAvailable()) return;
+  const b = createInputBackend(); // a SEPARATE helper instance from the KVM one
+  clipHelper = b.helper;
+  clipHelper.on('log', (m) => send('log', `clip-native: ${m}`));
+  clipHelper.on('clip-files', (m) => {
+    if (node.settings.clipboardSync && Array.isArray(m.paths) && m.paths.length) {
+      node.sendClipboardFiles(m.paths).catch((e) => send('log', `clip files: ${e.message}`));
+    }
+  });
+  clipHelper.on('exit', () => { clipHelper = null; });
+  try { await clipHelper.start({ poll: false }); clipHelper.clipStart(); }
+  catch (e) { send('log', `clip-native start: ${e.message}`); clipHelper = null; }
+}
+
+function stopClipFiles() { if (clipHelper) { clipHelper.stop(); clipHelper = null; } }
+
+function setupClipFiles() {
+  node.on('clipboard-files-in', async ({ from, paths }) => {
+    if (!paths || !paths.length) return;
+    try { await startClipFiles(); if (clipHelper) clipHelper.clipWrite(paths); } catch { /* ignore */ }
+    const name = node.store.peers[from]?.name || 'thiết bị';
+    notify('File đã vào clipboard', `${paths.length} mục từ ${name} — bấm Ctrl/Cmd+V để dán`, () => win?.show());
+    send('clipboard-files', { from: name, count: paths.length });
+  });
+  if (node.settings.clipboardSync) startClipFiles();
 }
 
 function notify(title, body, onClick) {
@@ -204,6 +238,7 @@ async function boot() {
 
   // ---------- software KVM (mouse/keyboard sharing) ----------
   setupKvm();
+  setupClipFiles();
 
   // ---------- IPC ----------
   const h = (ch, fn) => ipcMain.handle(ch, async (_e, ...args) => {
@@ -234,7 +269,10 @@ async function boot() {
     const allowed = {};
     for (const k of ['clipboardSync', 'autoAccept']) if (k in patch) allowed[k] = !!patch[k];
     node.updateSettings(allowed);
-    if ('clipboardSync' in allowed) { clip.stop(); if (allowed.clipboardSync) await clip.start(); }
+    if ('clipboardSync' in allowed) {
+      clip.stop(); if (allowed.clipboardSync) await clip.start();
+      if (allowed.clipboardSync) startClipFiles(); else stopClipFiles();
+    }
     return state();
   });
   h('choose-download-dir', async () => {
@@ -305,4 +343,4 @@ app.whenReady().then(boot).catch((e) => {
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
 app.on('activate', () => { if (!win || win.isDestroyed()) createWindow(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('before-quit', () => { app.isQuitting = true; kvm?.disable(); clip?.stop(); node?.stop(); });
+app.on('before-quit', () => { app.isQuitting = true; kvm?.disable(); stopClipFiles(); clip?.stop(); node?.stop(); });

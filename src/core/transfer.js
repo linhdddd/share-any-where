@@ -75,7 +75,7 @@ function makeProgress(emit, base) {
  * @param emit progress callback
  * @param ctl { cancelled:boolean } shared cancel flag
  */
-async function sendFiles(ss, paths, emit, base, ctl = {}) {
+async function sendFiles(ss, paths, emit, base, ctl = {}, opts = {}) {
   const items = await collectItems(paths);
   const files = items.filter((i) => !i.dir);
   const total = files.reduce((a, f) => a + f.size, 0);
@@ -83,7 +83,7 @@ async function sendFiles(ss, paths, emit, base, ctl = {}) {
   const progress = makeProgress(emit, { ...base, name: label, total, files: files.length });
 
   progress(0, { state: 'waiting' }, true);
-  ss.send({ t: 'files', tid: base.tid, name: label, total, items: items.map(({ rel, size, dir, mtime }) => ({ rel, size, dir, mtime })) });
+  ss.send({ t: 'files', tid: base.tid, name: label, total, clip: !!opts.clip, items: items.map(({ rel, size, dir, mtime }) => ({ rel, size, dir, mtime })) });
   await ss.waitFor('accept', 5 * 60 * 1000);
 
   let sent = 0;

@@ -17,8 +17,9 @@ function helperPath() {
 class MacInput extends EventEmitter {
   constructor(bin = helperPath()) { super(); this.bin = bin; this.proc = null; this.buf = ''; }
 
-  start() {
-    if (this.proc) return Promise.resolve();
+  start(opts = {}) {
+    const poll = opts.poll !== false;
+    if (this.proc) return Promise.resolve(this.screen);
     return new Promise((resolve, reject) => {
       const proc = spawn(this.bin, [], { stdio: ['pipe', 'pipe', 'pipe'] });
       this.proc = proc;
@@ -26,7 +27,7 @@ class MacInput extends EventEmitter {
       proc.stderr.on('data', (d) => this.emit('log', `[mac-input] ${d}`));
       proc.stdout.on('data', (d) => this._onData(d));
       proc.on('exit', (code) => { this.proc = null; this.emit('exit', code); });
-      this.once('ready', (m) => { this.screen = (m && m.w && m.h) ? { w: m.w, h: m.h } : null; this.send({ c: 'start' }); resolve(this.screen); });
+      this.once('ready', (m) => { this.screen = (m && m.w && m.h) ? { w: m.w, h: m.h } : null; if (poll) this.send({ c: 'start' }); resolve(this.screen); });
       setTimeout(() => reject(new Error('mac-input helper did not become ready')), 4000);
     });
   }
@@ -47,6 +48,10 @@ class MacInput extends EventEmitter {
   send(obj) { if (this.proc) this.proc.stdin.write(JSON.stringify(obj) + '\n'); }
 
   setCapture(on) { this.send({ c: 'capture', on: !!on }); }
+  clipStart() { this.send({ c: 'clip-start' }); }
+  clipStop() { this.send({ c: 'clip-stop' }); }
+  clipRead() { this.send({ c: 'clip-read' }); }
+  clipWrite(paths) { this.send({ c: 'clip-write', paths }); }
   inject(ev) { this.send({ c: 'inject', ev }); }
   warp(x, y) { this.send({ c: 'warp', x: Math.round(x), y: Math.round(y) }); }
 

@@ -65,6 +65,8 @@ final class Helper {
     var pressedKeys = Set<CGKeyCode>()
     var pressedButtons = Set<String>()
     var lastFlags = CGEventFlags(rawValue: 0)
+    var clipTimer: Timer?
+    var lastClipChange = -1
 
     func cursor() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
@@ -223,6 +225,38 @@ final class Helper {
         }
     }
 
+    // ----- clipboard files (NSPasteboard) -----
+    func clipStart() {
+        if clipTimer != nil { return }
+        lastClipChange = NSPasteboard.general.changeCount
+        let t = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in self?.clipPoll() }
+        RunLoop.main.add(t, forMode: .common)
+        clipTimer = t
+    }
+    func clipStop() { clipTimer?.invalidate(); clipTimer = nil }
+
+    func clipReadPaths() -> [String] {
+        let pb = NSPasteboard.general
+        let opts: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        guard let urls = pb.readObjects(forClasses: [NSURL.self], options: opts) as? [URL] else { return [] }
+        return urls.map { $0.path }
+    }
+    func clipPoll() {
+        let pb = NSPasteboard.general
+        if pb.changeCount == lastClipChange { return }
+        lastClipChange = pb.changeCount
+        let paths = clipReadPaths()
+        if !paths.isEmpty { emit(["e": "clip-files", "paths": paths]) }
+    }
+    func clipWrite(_ paths: [String]) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        let urls = paths.map { URL(fileURLWithPath: $0) as NSURL }
+        pb.writeObjects(urls)
+        lastClipChange = pb.changeCount // our own write must not echo back
+        emit(["e": "clip-written", "n": paths.count])
+    }
+
     func releaseAll() {
         for vk in pressedKeys { CGEvent(keyboardEventSource: nil, virtualKey: vk, keyDown: false)?.post(tap: .cghidEventTap) }
         pressedKeys.removeAll()
@@ -253,6 +287,10 @@ func handle(_ line: String) {
             let x = (obj["x"] as? Int) ?? Int((obj["x"] as? Double) ?? 0)
             let y = (obj["y"] as? Int) ?? Int((obj["y"] as? Double) ?? 0)
             helper.warp(x, y)
+        case "clip-start": helper.clipStart()
+        case "clip-stop": helper.clipStop()
+        case "clip-read": emit(["e": "clip-files", "paths": helper.clipReadPaths()])
+        case "clip-write": if let paths = obj["paths"] as? [String] { helper.clipWrite(paths) }
         case "quit":
             helper.stopCapture(); CFRunLoopStop(CFRunLoopGetMain()); exit(0)
         default: break

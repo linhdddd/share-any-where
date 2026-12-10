@@ -7,7 +7,7 @@ const invoke = async (ch, ...args) => {
   return r.value;
 };
 
-const EVENTS = ['devices', 'pair-request', 'pair-request-end', 'pair-outgoing', 'pair-result', 'transfer', 'transfer-request', 'clipboard', 'log', 'kvm'];
+const EVENTS = ['devices', 'pair-request', 'pair-request-end', 'pair-outgoing', 'pair-result', 'transfer', 'transfer-request', 'clipboard', 'clipboard-files', 'log', 'kvm'];
 
 contextBridge.exposeInMainWorld('api', {
   state: () => invoke('state'),

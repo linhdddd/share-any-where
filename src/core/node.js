@@ -14,11 +14,12 @@
  */
 const net = require('net');
 const os = require('os');
+const path = require('path');
 const { EventEmitter } = require('events');
 const { Store } = require('./store');
 const { Discovery, DISCOVERY_PORT, localAddresses } = require('./discovery');
 const { clientHandshake, serverHandshake } = require('./secure-channel');
-const { sendFiles, receiveFiles, newTid, batchLabel } = require('./transfer');
+const { sendFiles, receiveFiles, newTid, batchLabel, collectItems } = require('./transfer');
 
 const TCP_PORT = 47821;
 const ONLINE_MS = 9000;
@@ -51,6 +52,8 @@ class ShareNode extends EventEmitter {
     this.pendingTransfers = new Map(); // tid -> { ss, offer, peerId }
     this.activeTransfers = new Map();  // tid -> { ctl, ss }
     this.outgoingPair = null;
+    this.clipInbox = path.join(os.tmpdir(), 'ShareAnw-clip');
+    this.clipFilesCap = 300 * 1024 * 1024; // don't auto-ship huge copies over the network
   }
 
   // ---------- identity ----------
@@ -234,9 +237,11 @@ class ShareNode extends EventEmitter {
   }
 
   _onOffer(peerId, ss, offer) {
-    const tid = 'in-' + newTid();
     const files = (offer.items || []).filter((i) => !i.dir).length;
     const name = this.store.peers[peerId]?.name || 'device';
+    // Clipboard files are a paste action: always auto-receive into the clip inbox.
+    if (offer.clip) return this._receive('clip-in-' + newTid(), peerId, ss, offer, true);
+    const tid = 'in-' + newTid();
     if (this.settings.autoAccept) return this._receive(tid, peerId, ss, offer);
     this.pendingTransfers.set(tid, { ss, offer, peerId });
     ss.once('close', () => {
@@ -259,12 +264,15 @@ class ShareNode extends EventEmitter {
     this._receive(tid, p.peerId, p.ss, p.offer);
   }
 
-  _receive(tid, peerId, ss, offer) {
-    const base = { tid, direction: 'in', peerId, peerName: this.store.peers[peerId]?.name };
+  _receive(tid, peerId, ss, offer, clip = false) {
+    const base = { tid, direction: 'in', peerId, peerName: this.store.peers[peerId]?.name, clip };
     const ctl = {};
     this.activeTransfers.set(tid, { ss, ctl });
     const emit = (p) => this.emit('transfer', ctl.cancelled && p.state === 'failed' ? { ...p, state: 'cancelled' } : p);
-    receiveFiles(ss, offer, this.settings.downloadDir, emit, base)
+    // Clipboard files land in a fresh subfolder of the clip inbox so a paste gets exactly this set.
+    const dest = clip ? path.join(this.clipInbox, String(Date.now())) : this.settings.downloadDir;
+    receiveFiles(ss, offer, dest, emit, base)
+      .then((res) => { if (clip && res && res.paths && res.paths.length) this.emit('clipboard-files-in', { from: peerId, paths: res.paths }); })
       .catch((e) => this.emit('log', `receive failed: ${e.message}`))
       .finally(() => this.activeTransfers.delete(tid));
   }
@@ -367,11 +375,11 @@ class ShareNode extends EventEmitter {
   }
 
   // ---------- files ----------
-  sendFiles(id, paths) {
-    const tid = 'out-' + newTid();
+  sendFiles(id, paths, opts = {}) {
+    const tid = (opts.clip ? 'clip-out-' : 'out-') + newTid();
     const ctl = { cancelled: false };
     const peerName = this.store.peers[id]?.name;
-    const base = { tid, direction: 'out', peerId: id, peerName };
+    const base = { tid, direction: 'out', peerId: id, peerName, clip: !!opts.clip };
     const emit = (p) => this.emit('transfer', p);
     const entry = { ctl, ss: null };
     this.activeTransfers.set(tid, entry);
@@ -380,7 +388,7 @@ class ShareNode extends EventEmitter {
         const ss = await this._openSession(id);
         entry.ss = ss;
         if (ctl.cancelled) throw new Error('cancelled');
-        await sendFiles(ss, paths, emit, base, ctl);
+        await sendFiles(ss, paths, emit, base, ctl, opts);
       } catch (e) {
         entry.ss?.destroy();
         emit({ ...base, name: batchLabel(paths), state: ctl.cancelled ? 'cancelled' : 'failed', error: e.message, bytes: 0, total: 0 });
@@ -389,6 +397,16 @@ class ShareNode extends EventEmitter {
       }
     })();
     return tid;
+  }
+
+  /** Send files that were copied to the clipboard to all online paired peers. */
+  async sendClipboardFiles(paths) {
+    const items = await collectItems(paths);
+    const total = items.filter((i) => !i.dir).reduce((a, f) => a + f.size, 0);
+    if (total > this.clipFilesCap) { this.emit('log', `clipboard file(s) too large (${Math.round(total / 1048576)}MB) — use drag & drop`); return 0; }
+    const online = this.listDevices().filter((d) => d.paired && d.online);
+    for (const d of online) this.sendFiles(d.id, paths, { clip: true });
+    return online.length;
   }
 
   cancelTransfer(tid) {

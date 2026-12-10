@@ -13,7 +13,7 @@ if not exist build mkdir build
 where cl >nul 2>nul
 if %ERRORLEVEL%==0 (
   echo [build] using MSVC cl.exe
-  cl /nologo /O2 /EHsc /std:c++17 /DUNICODE /D_UNICODE shareanw-input.cpp /Fe:build\shareanw-input.exe /Fo:build\ user32.lib
+  cl /nologo /O2 /EHsc /std:c++17 /DUNICODE /D_UNICODE shareanw-input.cpp /Fe:build\shareanw-input.exe /Fo:build\ user32.lib shell32.lib ole32.lib
   if exist build\shareanw-input.exe ( del /q build\*.obj 2>nul & echo [build] OK -^> build\shareanw-input.exe & exit /b 0 )
   echo [build] cl failed & exit /b 1
 )
@@ -21,7 +21,7 @@ if %ERRORLEVEL%==0 (
 where g++ >nul 2>nul
 if %ERRORLEVEL%==0 (
   echo [build] using MinGW g++
-  g++ -O2 -std=c++17 shareanw-input.cpp -o build\shareanw-input.exe -luser32 -lgdi32 -static -static-libgcc -static-libstdc++
+  g++ -O2 -std=c++17 shareanw-input.cpp -o build\shareanw-input.exe -luser32 -lgdi32 -lshell32 -lole32 -static -static-libgcc -static-libstdc++
   if exist build\shareanw-input.exe ( echo [build] OK -^> build\shareanw-input.exe & exit /b 0 )
   echo [build] g++ failed & exit /b 1
 )

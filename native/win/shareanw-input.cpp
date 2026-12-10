@@ -15,7 +15,10 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
 #include <string>
+#include <vector>
 #include <map>
 #include <set>
 #include <mutex>
@@ -68,13 +71,48 @@ static bool jsonBool(const std::string& s, const std::string& key) {
     while (p < s.size() && (s[p] == ' ' || s[p] == '\t')) p++;
     return s.compare(p, 4, "true") == 0;
 }
+static std::string jsonUnescape(const std::string& in) {
+    std::string o; o.reserve(in.size());
+    for (size_t i = 0; i < in.size(); i++) {
+        if (in[i] == '\\' && i + 1 < in.size()) {
+            char n = in[++i];
+            o += (n == 'n') ? '\n' : (n == 't') ? '\t' : n; // \\ and \" fall through to the char
+        } else o += in[i];
+    }
+    return o;
+}
+// read one quoted string starting at s[pos]=='"'; returns content (unescaped), sets pos past closing quote
+static bool readQuoted(const std::string& s, size_t& pos, std::string& out) {
+    if (pos >= s.size() || s[pos] != '"') return false;
+    size_t i = pos + 1; std::string raw;
+    while (i < s.size()) {
+        if (s[i] == '\\' && i + 1 < s.size()) { raw += s[i]; raw += s[i + 1]; i += 2; continue; }
+        if (s[i] == '"') { pos = i + 1; out = jsonUnescape(raw); return true; }
+        raw += s[i++];
+    }
+    return false;
+}
 static bool jsonStr(const std::string& s, const std::string& key, std::string& out) {
     size_t p = s.find("\"" + key + "\"");
     if (p == std::string::npos) return false;
     p = s.find(':', p); if (p == std::string::npos) return false;
     p = s.find('"', p); if (p == std::string::npos) return false;
-    size_t q = s.find('"', p + 1); if (q == std::string::npos) return false;
-    out = s.substr(p + 1, q - p - 1); return true;
+    return readQuoted(s, p, out);
+}
+static std::vector<std::string> jsonStrArray(const std::string& s, const std::string& key) {
+    std::vector<std::string> out;
+    size_t p = s.find("\"" + key + "\"");
+    if (p == std::string::npos) return out;
+    p = s.find('[', p); if (p == std::string::npos) return out;
+    p++;
+    while (p < s.size()) {
+        while (p < s.size() && (s[p] == ' ' || s[p] == ',' || s[p] == '\t')) p++;
+        if (p >= s.size() || s[p] == ']') break;
+        std::string v;
+        if (!readQuoted(s, p, v)) break;
+        out.push_back(v);
+    }
+    return out;
 }
 
 // ---------- key maps ----------
@@ -161,6 +199,84 @@ static void releaseAll() {
     g_pressedButtons.clear();
 }
 
+// ---------- clipboard files (CF_HDROP) ----------
+static bool g_clipPolling = false;
+static DWORD g_lastClipSeq = 0;
+
+static std::string wideToUtf8(const wchar_t* w) {
+    if (!w) return "";
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return "";
+    std::string s(n - 1, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+    return s;
+}
+static std::wstring utf8ToWide(const std::string& s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    if (n <= 0) return L"";
+    std::wstring w(n - 1, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
+    return w;
+}
+
+static std::vector<std::string> clipReadPaths() {
+    std::vector<std::string> out;
+    if (!OpenClipboard(nullptr)) return out;
+    HANDLE h = GetClipboardData(CF_HDROP);
+    if (h) {
+        HDROP drop = (HDROP)h;
+        UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        for (UINT i = 0; i < count; i++) {
+            UINT len = DragQueryFileW(drop, i, nullptr, 0);
+            std::wstring buf(len + 1, L'\0');
+            DragQueryFileW(drop, i, &buf[0], len + 1);
+            buf.resize(len);
+            out.push_back(wideToUtf8(buf.c_str()));
+        }
+    }
+    CloseClipboard();
+    return out;
+}
+
+static void emitClipFiles(const std::vector<std::string>& paths) {
+    std::string s = "{\"e\":\"clip-files\",\"paths\":[";
+    for (size_t i = 0; i < paths.size(); i++) { if (i) s += ","; s += jstr(paths[i]); }
+    s += "]}";
+    emitRaw(s);
+}
+
+static void clipWrite(const std::vector<std::string>& paths) {
+    // build a double-null-terminated wide path list after a DROPFILES header
+    std::wstring list;
+    for (const auto& p : paths) { list += utf8ToWide(p); list += L'\0'; }
+    list += L'\0';
+    size_t bytes = sizeof(DROPFILES) + list.size() * sizeof(wchar_t);
+    HGLOBAL hg = GlobalAlloc(GHND, bytes);
+    if (!hg) return;
+    auto* df = (DROPFILES*)GlobalLock(hg);
+    df->pFiles = sizeof(DROPFILES);
+    df->fWide = TRUE;
+    memcpy((BYTE*)df + sizeof(DROPFILES), list.data(), list.size() * sizeof(wchar_t));
+    GlobalUnlock(hg);
+    if (OpenClipboard(nullptr)) {
+        EmptyClipboard();
+        SetClipboardData(CF_HDROP, hg);
+        CloseClipboard();
+        g_lastClipSeq = GetClipboardSequenceNumber(); // our own write must not echo
+        emitRaw("{\"e\":\"clip-written\",\"n\":" + std::to_string(paths.size()) + "}");
+    } else {
+        GlobalFree(hg);
+    }
+}
+
+static void clipPoll() {
+    DWORD seq = GetClipboardSequenceNumber();
+    if (seq == g_lastClipSeq) return;
+    g_lastClipSeq = seq;
+    auto paths = clipReadPaths();
+    if (!paths.empty()) emitClipFiles(paths);
+}
+
 // ---------- hooks ----------
 static LRESULT CALLBACK mouseProc(int code, WPARAM wParam, LPARAM lParam) {
     if (code == HC_ACTION && g_capturing) {
@@ -241,6 +357,10 @@ static void handleCommand(const std::string& line) {
         else if (type == "key") { std::string k; if (jsonStr(ev, "key", k)) injectKey(k, jsonBool(ev, "down")); }
         else if (type == "release-all") { releaseAll(); }
     }
+    else if (c == "clip-start") { if (!g_clipPolling) { g_lastClipSeq = GetClipboardSequenceNumber(); g_clipPolling = true; } }
+    else if (c == "clip-stop") { g_clipPolling = false; }
+    else if (c == "clip-read") { emitClipFiles(clipReadPaths()); }
+    else if (c == "clip-write") { clipWrite(jsonStrArray(line, "paths")); }
     else if (c == "quit") { stopCapture(); PostQuitMessage(0); }
 }
 
@@ -257,6 +377,7 @@ static VOID CALLBACK timerProc(HWND, UINT, UINT_PTR, DWORD) {
             if (p.x != g_lastPos.x || p.y != g_lastPos.y) { g_lastPos = p; emitPos(p.x, p.y); }
         }
     }
+    if (g_clipPolling) clipPoll();
 }
 
 // ---------- stdin reader thread ----------

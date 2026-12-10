@@ -7,12 +7,12 @@
   "scripts": {
     "start": "electron .",
     "dev2": "SHAREANW_PROFILE=second electron .",
-    "test": "node test/core.test.js && node test/security.test.js && node test/input-share.test.js",
+    "test": "node test/core.test.js && node test/security.test.js && node test/input-share.test.js && node test/kvm.test.js && node test/clip-files.test.js",
     "e2e": "node test/e2e.js",
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",
     "build:mac-input": "sh native/mac/build.sh",
-    "test:native": "node test/native-mac.test.js"
+    "test:native": "node test/native-mac.test.js && node test/native-clip.test.js"
   },
   "license": "MIT",
   "build": {

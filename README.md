@@ -6,6 +6,7 @@ Ghép đôi máy Windows và macOS trong cùng mạng LAN để:
 - **Đồng bộ clipboard** (văn bản + ảnh), kèm **lịch sử clipboard** để **dùng lại** (copy về máy này) hoặc **gửi lại** sang máy kia.
 - **Cửa sổ mini luôn nổi** để kéo thả nhanh mà không cần mở cửa sổ chính.
 - **Điều khiển chung chuột & bàn phím (software KVM)** — đẩy con trỏ qua mép màn hình là điều khiển máy kia, như Universal Control. Cần build helper native (xem `native/README.md`).
+- **Paste file qua clipboard** — Copy file ở máy này (Cmd/Ctrl+C trong Finder/Explorer), rồi Ctrl/Cmd+V ở máy kia là ra file. App tự truyền file sang và đặt lên clipboard máy kia. Cần build helper native. Giới hạn 300 MB mỗi lần (lớn hơn thì dùng kéo thả).
 
 ## Chạy
 
@@ -63,12 +64,13 @@ Mã nguồn: `src/core/` là phần lõi không phụ thuộc Electron (`node.js
 ```bash
 npm test          # lõi + bảo mật + input-share (pair, file/thư mục 200 MB, hủy, clipboard, path traversal, giả mạo, KVM state machine)
 npm run e2e       # 2 instance Electron thật: tìm máy, pair qua UI, kéo thả OS, clipboard replay, hủy pair
-npm run test:native   # smoke test helper native (chạy trên đúng OS sau khi build)
-node test/kvm.test.js # glue KVM: 2 manager + backend giả, trao đổi màn hình, điều khiển hai chiều
+npm run test:native   # smoke test helper native: KVM + clipboard-file (chạy trên đúng OS sau khi build)
 ```
+
+`npm test` chạy 5 bộ: core, bảo mật, input-share, kvm, clip-files (truyền file clipboard giữa 2 node).
 
 ## Chưa có
 
-- **Paste file qua clipboard** (Cmd/Ctrl+C một file rồi Ctrl+V ở máy kia). Hiện clipboard đồng bộ văn bản + ảnh; file dùng kéo thả (cửa sổ mini hoặc thẻ thiết bị). Bước tiếp theo là cầu nối clipboard-file native.
 - Resume khi đứt mạng giữa chừng (gửi lại từ byte cuối).
 - Icon tray/menu bar và tự cập nhật.
+- Paste file qua clipboard trên Wayland (Linux) — hiện chỉ Mac + Windows.
