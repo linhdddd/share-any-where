@@ -210,7 +210,16 @@ class FileReceiver {
         if (cur) { try { cur.ws.destroy(); } catch { /* ignore */ } }
         this.cleanup();
         progress(received, { state: 'cancelled', error: 'cancelled' }, true);
-        ss.destroy();
+        if (notifyPeer) {
+          // Close gracefully so the cancel message is delivered before the socket goes away:
+          // an immediate destroy() resets the connection (notably on Windows), the peer never
+          // sees {t:'cancel'}, mistakes it for a network drop and tries to resume.
+          ss.socket.resume?.();
+          try { ss.end(); } catch { /* ignore */ }
+          setTimeout(() => ss.destroy(), 500).unref?.();
+        } else {
+          ss.destroy();
+        }
         reject(markCancel(new Error('cancelled')));
       };
       this._cancelNow = () => endCancelled(true);
