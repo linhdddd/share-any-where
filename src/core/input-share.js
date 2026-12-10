@@ -25,6 +25,9 @@ const LOCAL = 'local';
 const CONTROLLING = 'controlling';
 const CONTROLLED = 'controlled';
 const OPPOSITE = { left: 'right', right: 'left' };
+// The OS clamps the cursor inside the screen (macOS parks it at x=1 / w-2, never 0 / w-1),
+// so detect the edge within a small margin instead of at the exact pixel.
+const EDGE = 1;
 
 class InputRouter extends EventEmitter {
   /**
@@ -46,6 +49,7 @@ class InputRouter extends EventEmitter {
     this.state = LOCAL;
     this.v = { x: 0, y: 0 };   // virtual cursor on the peer while CONTROLLING
     this.lastEnterYf = 0.5;
+    this.armed = true;         // hysteresis: must leave the edge zone before it can trigger again
   }
 
   get controllingPeer() { return this.state === CONTROLLING; }
@@ -66,8 +70,15 @@ class InputRouter extends EventEmitter {
    */
   onLocalPosition(x, y) {
     if (!this.enabled || this.state !== LOCAL) return;
-    const atEdge = this.side === 'right' ? x >= this.screen.w - 1 : x <= 0;
+    const w = this.screen.w;
+    const leftEdge = x <= EDGE;
+    const rightEdge = x >= w - 1 - EDGE;
+    // Re-arm only once the cursor has moved clear of both edges, so landing on the
+    // edge after a return (or the peer parking me there) doesn't instantly re-cross.
+    if (!this.armed) { if (!leftEdge && !rightEdge) this.armed = true; return; }
+    const atEdge = this.side === 'right' ? rightEdge : leftEdge;
     if (!atEdge) return;
+    this.armed = false;
     const yf = clamp(y / this.screen.h, 0, 1);
     this._enterPeer(yf);
   }
@@ -110,6 +121,7 @@ class InputRouter extends EventEmitter {
         if (!this.enabled) { this.cb.send({ t: 'ik.reject' }); return; }
         if (this.state === CONTROLLING) { this.cb.send({ t: 'ik.reject' }); return; } // both edges at once
         this.state = CONTROLLED;
+        this.armed = false; // the peer may leave me near an edge; don't bounce straight back
         // The peer entered at edge m.edge (on MY screen) at fraction m.yf.
         const x = m.edge === 'left' ? 1 : this.screen.w - 2;
         const y = clamp(Math.round(m.yf * this.screen.h), 0, this.screen.h - 1);

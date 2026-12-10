@@ -106,6 +106,29 @@ function main() {
   assert.strictEqual(t.captured.mac, false);
   console.log('✓ disabling mid-control releases the peer');
 
+  // --- regression: the OS clamps the cursor to x=1 / w-2, so detection must use a margin ---
+  t = wire();
+  t.mac.onLocalPosition(1438, 450); // w-2, the furthest-right the OS ever reports — must still cross
+  assert.strictEqual(t.mac.state, CONTROLLING, 'crosses at w-2 (cursor never reaches w-1)');
+  // Windows side: it crosses to Mac at x=1 (never 0).
+  let u = wire();
+  u.win.onLocalPosition(1, 540); // win side 'left'; furthest-left the OS reports
+  assert.strictEqual(u.win.state, CONTROLLING, 'crosses at x=1 (cursor never reaches 0)');
+  console.log('✓ edge detection tolerates the OS 1px cursor clamp (x=1 / w-2)');
+
+  // --- hysteresis: after returning, sitting on the edge must NOT instantly re-cross ---
+  t = wire();
+  t.mac.onLocalPosition(1439, 450);            // cross to Win
+  assert.strictEqual(t.mac.state, CONTROLLING);
+  t.mac.onLocalMouseMove(-5000, 0);            // push back past Win's left edge → return
+  assert.strictEqual(t.mac.state, LOCAL);
+  t.mac.onLocalPosition(1439, 450);            // still parked at the edge: must NOT re-cross
+  assert.strictEqual(t.mac.state, LOCAL, 'does not bounce straight back while still on the edge');
+  t.mac.onLocalPosition(700, 450);             // move clear → re-arm
+  t.mac.onLocalPosition(1439, 450);            // now a deliberate push crosses again
+  assert.strictEqual(t.mac.state, CONTROLLING, 'crosses again after leaving and re-approaching the edge');
+  console.log('✓ hysteresis: no re-cross until the cursor leaves the edge zone');
+
   console.log('\nINPUT-SHARE TESTS PASSED');
 }
 

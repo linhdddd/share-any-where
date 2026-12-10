@@ -82,6 +82,7 @@ async function main() {
   console.log('✓ return crossing: capture released, held keys released on peer');
 
   // Symmetric direction: Windows drives Mac via its own left edge.
+  winB.pos(960, 540); // move clear of the edge first so hysteresis re-arms
   winB.pos(0, 540);
   assert.strictEqual(win.state, 'controlling');
   assert.strictEqual(mac.state, 'controlled');
