@@ -109,10 +109,10 @@ async function main() {
     once(b, 'transfer', (p) => p.direction === 'in' && ['done', 'failed', 'cancelled'].includes(p.state)),
   ]);
   assert.strictEqual(sc1.state, 'cancelled');
-  assert.strictEqual(sc2.state, 'failed');
-  await new Promise((r) => setTimeout(r, 200));
+  assert.strictEqual(sc2.state, 'cancelled');
+  await new Promise((r) => setTimeout(r, 300));
   assert.deepStrictEqual(listParts(), []);
-  console.log('✓ sender cancel: receiver fails cleanly, no .part files');
+  console.log('✓ sender cancel: receiver stops cleanly, no .part files');
 
   hookFirstChunk((tid) => b.cancelTransfer(tid));
   outTid = a.sendFiles(bId, [src]);
@@ -120,12 +120,12 @@ async function main() {
     once(a, 'transfer', (p) => p.tid === outTid && ['done', 'failed', 'cancelled'].includes(p.state)),
     once(b, 'transfer', (p) => p.direction === 'in' && ['done', 'failed', 'cancelled'].includes(p.state)),
   ]);
-  assert.strictEqual(rc1.state, 'failed');
+  assert.strictEqual(rc1.state, 'cancelled');
   assert.strictEqual(rc2.state, 'cancelled');
-  await new Promise((r) => setTimeout(r, 200));
+  await new Promise((r) => setTimeout(r, 300));
   assert.deepStrictEqual(listParts(), []);
   b.updateSettings({ autoAccept: true });
-  console.log('✓ receiver cancel: sender fails cleanly, no .part files');
+  console.log('✓ receiver cancel: sender stops cleanly, no .part files');
 
   // --- clipboard (both directions) ---
   // mark peers online for broadcast (normally discovery does this)

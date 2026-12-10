@@ -19,7 +19,7 @@ const { EventEmitter } = require('events');
 const { Store } = require('./store');
 const { Discovery, DISCOVERY_PORT, localAddresses } = require('./discovery');
 const { clientHandshake, serverHandshake } = require('./secure-channel');
-const { sendFiles, receiveFiles, newTid, batchLabel, collectItems } = require('./transfer');
+const { FileSender, FileReceiver, newTid, batchLabel, collectItems } = require('./transfer');
 
 const TCP_PORT = 47821;
 const ONLINE_MS = 9000;
@@ -54,6 +54,8 @@ class ShareNode extends EventEmitter {
     this.outgoingPair = null;
     this.clipInbox = path.join(os.tmpdir(), 'ShareAnw-clip');
     this.clipFilesCap = 300 * 1024 * 1024; // don't auto-ship huge copies over the network
+    this.incoming = new Map();          // tid -> { receiver, peerId, timer } (survives a drop, for resume)
+    this.resumeWindowMs = 2 * 60 * 1000; // how long to keep retrying/holding a dropped transfer
   }
 
   // ---------- identity ----------
@@ -239,10 +241,16 @@ class ShareNode extends EventEmitter {
   _onOffer(peerId, ss, offer) {
     const files = (offer.items || []).filter((i) => !i.dir).length;
     const name = this.store.peers[peerId]?.name || 'device';
+    const tid = offer.tid || ('in-' + newTid());
+
+    // A re-offer with the same tid is a reconnect: resume the held receiver on the new socket.
+    const held = this.incoming.get(tid);
+    if (held) { clearTimeout(held.timer); held.timer = null; this.emit('log', `transfer ${tid}: resuming`); return this._attach(held, ss); }
+
     // Clipboard files are a paste action: always auto-receive into the clip inbox.
-    if (offer.clip) return this._receive('clip-in-' + newTid(), peerId, ss, offer, true);
-    const tid = 'in-' + newTid();
-    if (this.settings.autoAccept) return this._receive(tid, peerId, ss, offer);
+    if (offer.clip) return this._startReceive(tid, peerId, ss, offer, true);
+    if (this.settings.autoAccept) return this._startReceive(tid, peerId, ss, offer, false);
+
     this.pendingTransfers.set(tid, { ss, offer, peerId });
     ss.once('close', () => {
       if (this.pendingTransfers.delete(tid)) this.emit('transfer', { tid, direction: 'in', peerId, peerName: name, name: offer.name, total: offer.total, bytes: 0, files, state: 'cancelled' });
@@ -261,20 +269,43 @@ class ShareNode extends EventEmitter {
       this.emit('transfer', { tid, direction: 'in', peerId: p.peerId, name: p.offer.name, total: p.offer.total, bytes: 0, state: 'declined' });
       return;
     }
-    this._receive(tid, p.peerId, p.ss, p.offer);
+    this._startReceive(tid, p.peerId, p.ss, p.offer, false);
   }
 
-  _receive(tid, peerId, ss, offer, clip = false) {
+  _startReceive(tid, peerId, ss, offer, clip) {
     const base = { tid, direction: 'in', peerId, peerName: this.store.peers[peerId]?.name, clip };
-    const ctl = {};
-    this.activeTransfers.set(tid, { ss, ctl });
-    const emit = (p) => this.emit('transfer', ctl.cancelled && p.state === 'failed' ? { ...p, state: 'cancelled' } : p);
+    const emit = (p) => this.emit('transfer', p);
     // Clipboard files land in a fresh subfolder of the clip inbox so a paste gets exactly this set.
     const dest = clip ? path.join(this.clipInbox, String(Date.now())) : this.settings.downloadDir;
-    receiveFiles(ss, offer, dest, emit, base)
-      .then((res) => { if (clip && res && res.paths && res.paths.length) this.emit('clipboard-files-in', { from: peerId, paths: res.paths }); })
-      .catch((e) => this.emit('log', `receive failed: ${e.message}`))
-      .finally(() => this.activeTransfers.delete(tid));
+    let receiver;
+    try { receiver = new FileReceiver(offer, dest, emit, base); }
+    catch (e) { this.emit('log', `receive rejected: ${e.message}`); ss.destroy(); return; }
+    const entry = { receiver, peerId, clip, cancelled: false, timer: null };
+    this.incoming.set(tid, entry);
+    this._attach(entry, ss);
+  }
+
+  /** Drive a receiver over one socket; on a drop hold it for the resume window, else finish. */
+  _attach(entry, ss) {
+    const tid = [...this.incoming].find(([, v]) => v === entry)?.[0];
+    this.activeTransfers.set(tid, { ss, ctl: null }); // incoming cancel goes through entry.cancelled + ss.destroy()
+    entry.receiver.receive(ss)
+      .then((res) => {
+        this.incoming.delete(tid); this.activeTransfers.delete(tid);
+        if (entry.clip && res?.paths?.length) this.emit('clipboard-files-in', { from: entry.peerId, paths: res.paths });
+      })
+      .catch((e) => {
+        this.activeTransfers.delete(tid);
+        if (e?.disconnect && !entry.cancelled) {
+          // Keep the partial files and wait for the sender to reconnect with the same tid.
+          entry.timer = setTimeout(() => {
+            if (this.incoming.delete(tid)) { entry.receiver.cleanup(); this.emit('transfer', { ...entry.receiver.base, state: 'failed', error: 'timed out', bytes: 0, total: entry.receiver.total }); }
+          }, this.resumeWindowMs);
+        } else {
+          this.incoming.delete(tid);
+          if (!e?.fatal) this.emit('log', `receive failed: ${e.message}`);
+        }
+      });
   }
 
   // ---------- pairing ----------
@@ -383,18 +414,36 @@ class ShareNode extends EventEmitter {
     const emit = (p) => this.emit('transfer', p);
     const entry = { ctl, ss: null };
     this.activeTransfers.set(tid, entry);
+    const sender = new FileSender(paths, emit, base, opts);
     (async () => {
-      try {
-        const ss = await this._openSession(id);
-        entry.ss = ss;
-        if (ctl.cancelled) throw new Error('cancelled');
-        await sendFiles(ss, paths, emit, base, ctl, opts);
-      } catch (e) {
-        entry.ss?.destroy();
-        emit({ ...base, name: batchLabel(paths), state: ctl.cancelled ? 'cancelled' : 'failed', error: e.message, bytes: 0, total: 0 });
-      } finally {
-        this.activeTransfers.delete(tid);
+      // Resume loop: a dropped connection isn't fatal — reconnect and continue from
+      // where the receiver got to, until it succeeds, is cancelled, or the window elapses.
+      const deadline = Date.now() + this.resumeWindowMs;
+      let attempt = 0;
+      for (;;) {
+        let ss = null;
+        try {
+          ss = await this._openSession(id);
+          entry.ss = ss;
+          if (ctl.cancelled) throw new Error('cancelled');
+          await sender.send(ss, ctl);
+          break; // success
+        } catch (e) {
+          ss?.destroy();
+          if (ctl.cancelled || e?.cancel) { emit({ ...base, name: sender.label || batchLabel(paths), state: 'cancelled', error: 'cancelled', bytes: 0, total: sender.total || 0 }); break; }
+          const canRetry = (e?.disconnect || /ECONN|EPIPE|closed|timed out|disconnect|offline|no route/i.test(e?.message || '')) && Date.now() < deadline;
+          if (canRetry) {
+            attempt++;
+            emit({ ...base, name: sender.label || batchLabel(paths), total: sender.total || 0, state: 'reconnecting', attempt });
+            this.emit('log', `transfer ${tid}: reconnecting (attempt ${attempt})…`);
+            await new Promise((r) => setTimeout(r, Math.min(1000 * attempt, 5000)));
+            continue;
+          }
+          emit({ ...base, name: sender.label || batchLabel(paths), state: 'failed', error: e.message, bytes: 0, total: sender.total || 0 });
+          break;
+        }
       }
+      this.activeTransfers.delete(tid);
     })();
     return tid;
   }
@@ -411,10 +460,23 @@ class ShareNode extends EventEmitter {
 
   cancelTransfer(tid) {
     if (this.pendingTransfers.has(tid)) return this.respondTransfer(tid, false);
+    // Incoming transfer: tell the sender, drop the hold, delete partial files.
+    const inc = this.incoming.get(tid);
+    if (inc) {
+      inc.cancelled = true;
+      clearTimeout(inc.timer);
+      this.incoming.delete(tid);
+      if (inc.receiver.live) inc.receiver._cancelNow(); // notifies the sender + emits 'cancelled' + cleans up
+      else { inc.receiver.cleanup(); this.emit('transfer', { ...inc.receiver.base, state: 'cancelled', error: 'cancelled', bytes: 0, total: inc.receiver.total }); }
+      this.activeTransfers.delete(tid);
+      return;
+    }
+    // Outgoing transfer: flag cancel (stops the resume loop) and notify the receiver.
     const t = this.activeTransfers.get(tid);
     if (!t) return;
-    t.ctl.cancelled = true;
-    t.ss?.destroy();
+    if (t.ctl) t.ctl.cancelled = true;
+    if (t.ss && !t.ss.closed) { try { t.ss.send({ t: 'cancel' }); } catch { /* socket gone */ } }
+    setTimeout(() => t.ss?.destroy(), 50);
   }
 
   setName(name) { this.store.setName(name); this.discovery?.announce(); }

@@ -85,6 +85,7 @@ class KvmManager extends EventEmitter {
     if (!msg || typeof msg.t !== 'string') return;
     if (msg.t === 'ik.screen') {
       this.peerScreen = { w: msg.w, h: msg.h };
+      this.emit('log', `peer screen ${msg.w}x${msg.h} received${msg.reply ? ' (reply)' : ''}`);
       if (this.router) this.router.setPeerScreen(this.peerScreen);
       if (!msg.reply && this.enabled && this.localScreen) {
         this.emit('send', { t: 'ik.screen', reply: true, w: this.localScreen.w, h: this.localScreen.h });

@@ -67,6 +67,8 @@ function kvmInfo() {
     peerId: kvmPeerId,
     side: node ? node.settings.kvmSide : 'right',
     state: kvmState,
+    peerScreen: (kvm && kvm.peerScreen) || null,
+    localScreen: (kvm && kvm.localScreen) || null,
   };
 }
 
