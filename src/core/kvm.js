@@ -37,7 +37,7 @@ class KvmManager extends EventEmitter {
     b.on('button', (m) => this.router && this.router.onLocalMouseButton(m.button, m.down));
     b.on('scroll', (m) => this.router && this.router.onLocalScroll(m.dx, m.dy));
     b.on('key', (m) => this.router && this.router.onLocalKey(m.key, m.down));
-    b.on('capture', (c) => { if (c && c.ok === false) { this.emit('capture-failed'); this.emit('log', 'input capture refused (permission?)'); } });
+    b.on('capture', (c) => { this.emit('log', `capture on=${c && c.on} ok=${c && c.ok}`); if (c && c.ok === false) { this.emit('capture-failed'); this.emit('log', 'input capture refused (permission?)'); } });
     b.on('log', (m) => this.emit('log', String(m)));
   }
 
@@ -51,6 +51,7 @@ class KvmManager extends EventEmitter {
         warpLocal: (x, y) => this.backend.warp(x, y),
       });
     router.on('state', (s) => this.emit('state', s));
+    router.on('log', (m) => this.emit('log', m));
     this.router = router;
   }
 
@@ -58,11 +59,13 @@ class KvmManager extends EventEmitter {
   async enable() {
     if (this.enabled) return;
     this._wireBackend();
+    // Build the router BEFORE starting the backend, so the very first position samples
+    // the helper emits aren't dropped by the `this.router && ...` guard in _wireBackend.
+    if (!this.router) this._buildRouter();
     const screen = await this.backend.start(); // resolves to {w,h} or null
     if (screen) this.localScreen = screen;
     if (!this.localScreen) throw new Error('không xác định được kích thước màn hình');
-    if (!this.router) this._buildRouter();
-    else this.router.screen = this.localScreen;
+    this.router.screen = this.localScreen;
     this.router.enable(true);
     this.enabled = true;
     this.emit('send', { t: 'ik.screen', w: this.localScreen.w, h: this.localScreen.h });

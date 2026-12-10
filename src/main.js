@@ -86,6 +86,12 @@ async function kvmEnable(peerId, side) {
   if (kvmBackend.unsupported) throw new Error('hệ điều hành này chưa hỗ trợ');
   const peer = node.store.peers[peerId];
   if (!peer) throw new Error('hãy ghép đôi thiết bị trước');
+
+  // Idempotent: a repeat click with the same peer + side is a no-op, so it never tears
+  // down a session that is mid-crossing. Only a real change rebuilds.
+  if (kvm && kvm.enabled && kvmPeerId === peerId && (!side || side === node.settings.kvmSide)) {
+    return kvmInfo();
+  }
   if (side) node.updateSettings({ kvmSide: side });
 
   if (kvm) { kvm.removeAllListeners(); kvm.disable(); }

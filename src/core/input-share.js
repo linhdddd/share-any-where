@@ -145,6 +145,7 @@ class InputRouter extends EventEmitter {
         if (this.state === CONTROLLED) { this.state = LOCAL; this.cb.inject({ type: 'release-all' }); this.emit('state', this.state); }
         break;
       case 'ik.reject':
+        this.emit('log', 'peer rejected the crossing (is KVM enabled on the other side?)');
         if (this.state === CONTROLLING) this._goLocal(false);
         break;
       default:
@@ -154,7 +155,8 @@ class InputRouter extends EventEmitter {
   // ---------- transitions ----------
 
   _enterPeer(yf) {
-    if (!this.peerScreen) return;
+    if (!this.peerScreen) { this.emit('log', 'cross aborted: peer screen size unknown — is KVM on both machines?'); return; }
+    this.emit('log', 'crossing to peer');
     this.state = CONTROLLING;
     this.lastEnterYf = yf;
     const peerEntry = OPPOSITE[this.side];
